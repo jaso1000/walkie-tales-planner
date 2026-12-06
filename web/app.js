@@ -925,7 +925,8 @@ function renderSyncPreview(pv, last) {
   const after = pv.freeBytes + pv.removeBytes - pv.addBytes;
   const list = (rows, fmt) => rows.length ? `<ol class="sync-list">${rows.slice(0, 200).map(fmt).join('')}${rows.length > 200 ? `<li class="muted">and ${rows.length - 200} more</li>` : ''}</ol>` : '';
   const line = (icon, text, rows, fmt) => `<li><span class="pi">${icon}</span><div>${text}</div></li>${list(rows, fmt)}`;
-  const nothing = !copy.length && !pv.remove.length && !pv.stations.length && !pv.favourites.length;
+  const pics = pv.pictures || [];
+  const nothing = !copy.length && !pv.remove.length && !pv.stations.length && !pv.favourites.length && !pics.length;
   const lastRun = last && last.ended ? `<p class="muted fine">Last sync ${ago(last.ended)}: ${esc((last.log[last.log.length - 1] || {}).t || last.state)}</p>` : '';
   $('#syncBody').innerHTML = `<h2 id="syncTitle">Sync ${esc(k.name)}'s player</h2>
     <p class="muted fine">From the reading ${ago(pv.checked)}. It reads the player again before it starts.</p>
@@ -933,6 +934,7 @@ function renderSyncPreview(pv, last) {
       ${pv.remove.length ? line('➖', `Remove <b>${pv.remove.length}</b> no longer planned · frees ${gb(pv.removeBytes)}`, pv.remove, r => `<li>${esc(r.folder)}</li>`) : ''}
       ${copy.length ? line('➕', `Copy <b>${copy.length}</b> from the drive · ${gb(pv.addBytes)}`, copy, a => `<li>${esc(a.folder)}</li>`) : ''}
       ${pv.stations.length ? line('📻', `Add <b>${pv.stations.length}</b> radio station${pv.stations.length === 1 ? '' : 's'}`, pv.stations, s => `<li>${esc(s.name)}</li>`) : ''}
+      ${pics.length ? line('🖼️', `Check <b>${pics.length}</b> picture${pics.length === 1 ? '' : 's'} you changed, and send the new one if the player's is different`, pics, x => `<li>${esc(x.folder)}</li>`) : ''}
       ${pv.favourites.length ? line('♥', `Make sure <b>${pv.favourites.length}</b> favourite${pv.favourites.length === 1 ? ' is' : 's are'} set`, [], null) : ''}
       ${cant.length ? line('⚠️', `<b>${cant.length}</b> can't be copied: ${esc(cant[0].why)}`, cant, a => `<li>${esc(a.name)}</li>`) : ''}
     </ul>

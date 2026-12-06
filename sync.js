@@ -172,10 +172,15 @@ module.exports = function sync({ DATA, readJson, catalog, loadPlan, devices, det
     for (const [id, fs_] of Object.entries(on)) if (!want.has(id)) for (const f of fs_) if (!KEEP.includes(f))
       remove.push({ id, folder: f, name: (byId.get(id) || {}).name || f, bytes: sizeOf.get(f) || 0 });
     const favourites = [...fav].map(id => (on[id] || [])[0] || (add.find(a => a.id === id) || {}).folder).filter(Boolean);
+    // pictures changed on the page for things already on the player: checked against the player's cover.jpg when syncing
+    const mine = readJson(path.join(DATA, 'cover-overrides.json'), {});
+    const pictures = [];
+    for (const id of want) if (mine[id] && on[id]) for (const f of on[id])
+      pictures.push({ id, folder: f, name: (byId.get(id) || {}).title || f });
     const copyable = add.filter(a => !a.why);
     return {
       kid, checked: reading.checked, readOk: reading.ok, drive: !!DRIVE, freeBytes: (reading.status || {}).freeBytes || 0,
-      add, stations, remove, favourites,
+      add, stations, remove, favourites, pictures,
       addBytes: copyable.reduce((s, a) => s + a.bytes, 0), removeBytes: remove.reduce((s, r) => s + r.bytes, 0),
     };
   }
@@ -193,7 +198,7 @@ module.exports = function sync({ DATA, readJson, catalog, loadPlan, devices, det
       const w = preview(job.kid);
       if (w.error) throw new Error(w.error);
       const copy = w.add.filter(a => !a.why);
-      job.total = w.remove.length + w.stations.length + copy.length + w.favourites.length;
+      job.total = w.remove.length + w.stations.length + copy.length + w.pictures.length + w.favourites.length;
       job.bytesTotal = w.addBytes;
       for (const a of w.add.filter(a => a.why)) say(`Can’t copy ${a.name}: ${a.why}`, 'warn');
 
@@ -244,7 +249,7 @@ module.exports = function sync({ DATA, readJson, catalog, loadPlan, devices, det
           }
           if (job.stop) break;
           const cover = path.join(DATA, 'covers', a.id + '.jpg');
-          if (fs.existsSync(cover) && have['cover.jpg'] === undefined) await retry(() => call(p, 'PUT', '/api/upload?folder=' + encodeURIComponent(a.folder) + '&name=cover.jpg', { file: cover }));
+          if (fs.existsSync(cover) && have['cover.jpg'] !== fs.statSync(cover).size) await retry(() => call(p, 'PUT', '/api/upload?folder=' + encodeURIComponent(a.folder) + '&name=cover.jpg', { file: cover }));
           await retry(() => call(p, 'POST', '/api/folder/category', { json: { folder: a.folder, category: it.type === 'music' ? 'music' : it.type === 'podcast' ? 'podcast' : 'audiobook' } }));
           link(a.folder, a.id);
           const conv = list.filter(t => t.ogg).length;
@@ -252,6 +257,26 @@ module.exports = function sync({ DATA, readJson, catalog, loadPlan, devices, det
         } catch (e) { say(`Couldn’t copy ${a.folder}: ${e.message}`, 'bad'); job.errors++; }
         job.file = ''; job.done++;
       }
+      let newPics = 0;
+      for (const x of w.pictures) { // a picture changed on the page: make the player's match
+        if (job.stop) break;
+        job.step = 'Checking pictures'; job.current = x.folder;
+        try {
+          const cover = path.join(DATA, 'covers', x.id + '.jpg');
+          const files = (await retry(() => call(p, 'GET', '/api/folder?name=' + encodeURIComponent(x.folder)))).files || [];
+          const theirs = files.find(f => f.name === 'cover.jpg');
+          if (fs.existsSync(cover) && (!theirs || theirs.size !== fs.statSync(cover).size)) {
+            await retry(() => call(p, 'PUT', '/api/upload?folder=' + encodeURIComponent(x.folder) + '&name=cover.jpg', { file: cover }));
+            newPics++;
+            say(`New picture for ${x.folder}`);
+            // the player shows the first picture called cover/folder/front/album it finds, so another one could still win
+            const other = files.filter(f => f.name !== 'cover.jpg' && /^(cover|folder|front|album)\.(jpe?g|png|webp)$/i.test(f.name)).map(f => f.name);
+            if (other.length) say(`${x.folder} also has ${other.join(', ')}, which the player might show instead`, 'warn');
+          }
+        } catch (e) { say(`Couldn’t check the picture for ${x.folder}: ${e.message}`, 'bad'); job.errors++; }
+        job.done++;
+      }
+      if (w.pictures.length && !job.stop && !newPics) say(`Pictures already match (${w.pictures.length} checked)`);
       for (const f of w.favourites) {
         if (job.stop) break;
         job.step = 'Favourites'; job.current = f;
