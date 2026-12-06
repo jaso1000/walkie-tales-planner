@@ -237,7 +237,9 @@ body.selecting .card .tick { display: grid; }
 @media (max-width: 640px) { .pic-tools { align-items: center; } .pic-tools .fine { text-align: center; } }
 .pic-find { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 14px; }
 .pic-find form { display: flex; gap: 8px; margin-bottom: 12px; }
-.pic-find input { flex: 1; min-width: 0; }
+.pic-find input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); outline: 0; }
+.pic-find input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pic-find form button { padding: 8px 16px; }
 .pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-bottom: 8px; }
 .pic-opt { display: flex; flex-direction: column; gap: 4px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 11.5px; }
 .pic-opt img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--line); outline: 2px solid transparent; transition: outline-color .15s; }

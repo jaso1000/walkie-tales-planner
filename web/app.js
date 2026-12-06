@@ -809,10 +809,18 @@ $('#detail').addEventListener('click', async e => {
   if (f.kid || f.unplanned) apply(true);
 });
 
+// Close on a tap on the dark area around a sheet, but only if the press started there too: selecting the words in a
+// box by dragging and letting go outside the sheet counts as a click on the dark area, and closed it mid-edit.
+let pressedOn = null;
+document.addEventListener('pointerdown', e => { pressedOn = e.target; }, true);
 document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => {
-  if (e.target === s || e.target.closest('[data-close]')) s.hidden = true;
+  if ((e.target === s && pressedOn === s) || e.target.closest('[data-close]')) s.hidden = true;
 }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.sheet').forEach(s => s.hidden = true); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.value) return; // Escape in a box clears it first
+  document.querySelectorAll('.sheet').forEach(s => s.hidden = true);
+});
 
 // select mode
 $('#selectBtn').addEventListener('click', () => setSelecting(!selecting));
