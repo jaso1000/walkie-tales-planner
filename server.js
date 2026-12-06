@@ -32,10 +32,53 @@ function radioItems() {
     hasCover: fs.existsSync(path.join(DATA, 'covers', radioId(r.name) + '.jpg')), bytes: 0, files: 1,
   }));
 }
-/** The collection plus the radio stations. */
+// Pictures chosen on the page: { id: { at } }. The picture replaces covers/<id>.jpg; the one it replaced is kept in
+// covers/original/<id>.jpg (if there was one) so "Put back the original" can restore it.
+const OVERRIDES = path.join(DATA, 'cover-overrides.json');
+const coverFile = id => path.join(DATA, 'covers', id + '.jpg');
+const originalFile = id => path.join(DATA, 'covers', 'original', id + '.jpg');
+
+/** The collection plus the radio stations, with any pictures chosen on the page. */
 function catalog() {
   const cat = readJson(path.join(DATA, 'catalog.json'), { items: [] });
-  return { ...cat, items: cat.items.concat(radioItems()) };
+  const mine = readJson(OVERRIDES, {});
+  const items = cat.items.concat(radioItems()).map(it => {
+    const o = mine[it.id];
+    return o && fs.existsSync(coverFile(it.id)) ? { ...it, hasCover: true, coverMine: true, coverV: o.at } : it;
+  });
+  return { ...cat, items };
+}
+
+function rawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const parts = [];
+    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('Too big')); req.destroy(); } else parts.push(c); });
+    req.on('end', () => resolve(Buffer.concat(parts)));
+    req.on('error', reject);
+  });
+}
+
+/** Gets a picture from a web address for the page (which can't read other sites' pictures itself). */
+function fetchImage(link, hops = 0) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(link); } catch { return reject(new Error("That isn't a web address")); }
+    if (!/^https?:$/.test(u.protocol)) return reject(new Error('The address must start with http:// or https://'));
+    const lib = u.protocol === 'https:' ? require('https') : http;
+    const rq = lib.get(u, { headers: { 'User-Agent': 'Mozilla/5.0 (collection planner)', Accept: 'image/*' }, timeout: 15000 }, r => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops < 5) {
+        r.resume(); return resolve(fetchImage(new URL(r.headers.location, u).href, hops + 1));
+      }
+      const type = String(r.headers['content-type'] || '');
+      if (r.statusCode !== 200) { r.resume(); return reject(new Error(`The site answered ${r.statusCode}`)); }
+      if (!/^image\//i.test(type)) { r.resume(); return reject(new Error("That address isn't a picture (right-click the picture → Copy image address)")); }
+      const parts = []; let n = 0;
+      r.on('data', c => { n += c.length; if (n > 15e6) { rq.destroy(); reject(new Error('Picture too big')); } else parts.push(c); });
+      r.on('end', () => resolve({ type, buf: Buffer.concat(parts) }));
+    });
+    rq.on('timeout', () => rq.destroy(new Error('The site took too long')));
+    rq.on('error', reject);
+  });
 }
 
 function loadPlan() {
@@ -137,6 +180,7 @@ function exportJson() {
 
 const devices = require('./devices')(DATA, readJson, () => catalog().items, [path.join(DATA, 'catalog.json'), RADIO, path.join(DATA, 'folder-links.json')]);
 // "Sync to player": copies from the drive (DRIVE_DIR), removes, adds stations, sets favourites
+const pictures = require('./pictures'); pictures.DATA = DATA;
 const sync = require('./sync')({ DATA, readJson, catalog, loadPlan, devices, details });
 
 const server = http.createServer(async (req, res) => {
@@ -192,6 +236,37 @@ const server = http.createServer(async (req, res) => {
       { 'Content-Disposition': 'attachment; filename="walkietales-plan.json"' });
     if (p === '/api/plan.csv') return send(res, 200, exportCsv(), 'text/csv; charset=utf-8',
       { 'Content-Disposition': 'attachment; filename="walkietales-plan.csv"' });
+    // choose a picture for an item (JPEG made by the page), or put the original back
+    const cv = p.match(/^\/api\/cover\/([0-9a-f]{10})$/);
+    if (cv && (req.method === 'PUT' || req.method === 'DELETE')) {
+      const id = cv[1];
+      if (!catalog().items.some(i => i.id === id)) return send(res, 404, { error: 'No such item' });
+      const mine = readJson(OVERRIDES, {});
+      if (req.method === 'PUT') {
+        const buf = await rawBody(req, 8e6);
+        if (buf.length < 100 || buf[0] !== 0xFF || buf[1] !== 0xD8) return send(res, 400, { error: 'Not a JPEG picture' });
+        fs.mkdirSync(path.dirname(originalFile(id)), { recursive: true });
+        if (!mine[id] && fs.existsSync(coverFile(id))) fs.copyFileSync(coverFile(id), originalFile(id)); // keep the first one only
+        fs.writeFileSync(coverFile(id) + '.tmp', buf);
+        fs.renameSync(coverFile(id) + '.tmp', coverFile(id));
+        mine[id] = { at: Date.now() };
+      } else {
+        if (!mine[id]) return send(res, 200, { ok: true });
+        if (fs.existsSync(originalFile(id))) { fs.copyFileSync(originalFile(id), coverFile(id)); fs.unlinkSync(originalFile(id)); }
+        else if (fs.existsSync(coverFile(id))) fs.unlinkSync(coverFile(id));
+        delete mine[id];
+      }
+      fs.writeFileSync(OVERRIDES + '.tmp', JSON.stringify(mine, null, 1));
+      fs.renameSync(OVERRIDES + '.tmp', OVERRIDES);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/find-pictures') return send(res, 200, await pictures.find(url.searchParams.get('q'), url.searchParams.get('kind')));
+    if (p === '/api/fetch-image') {
+      try {
+        const { type, buf } = await fetchImage(url.searchParams.get('url') || '');
+        return send(res, 200, buf, type, { 'Cache-Control': 'no-store' });
+      } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
+    }
     const cover = p.match(/^\/covers\/([0-9a-f]{10})\.jpg$/);
     if (cover) return sendFile(res, path.join(DATA, 'covers', cover[1] + '.jpg'), 'public, max-age=604800');
     const file = path.join(WEB, p === '/' ? 'index.html' : p);

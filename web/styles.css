@@ -231,6 +231,17 @@ body.selecting .card .tick { display: grid; }
 .facts span + span::before { content: " · "; }
 .blurb { font-size: 14.5px; line-height: 1.55; margin: 14px 0; white-space: pre-line; }
 .assign { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.pic-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 10px; }
+.pic-tools .text-btn { font-size: 13.5px; padding: 5px 8px; }
+.pic-tools .fine { padding: 4px 8px 0; font-size: 12px; }
+@media (max-width: 640px) { .pic-tools { align-items: center; } .pic-tools .fine { text-align: center; } }
+.pic-find { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 14px; }
+.pic-find form { display: flex; gap: 8px; margin-bottom: 12px; }
+.pic-find input { flex: 1; min-width: 0; }
+.pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.pic-opt { display: flex; flex-direction: column; gap: 4px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 11.5px; }
+.pic-opt img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--line); outline: 2px solid transparent; transition: outline-color .15s; }
+.pic-opt:hover img, .pic-opt:focus-visible img { outline-color: var(--accent); }
 .src { font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; word-break: break-word; }
 .unsure { border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 9%, transparent); border-radius: 0 8px 8px 0;
   padding: 8px 12px; font-size: 13px; margin: 10px 0; }

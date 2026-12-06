@@ -505,7 +505,7 @@ function card(it) {
 }
 
 function coverHtml(it) {
-  if (it.hasCover) return `<img loading="lazy" decoding="async" src="/covers/${it.id}.jpg" alt="">`;
+  if (it.hasCover) return `<img loading="lazy" decoding="async" src="/covers/${it.id}.jpg${it.coverV ? '?v=' + it.coverV : ''}" alt="">`;
   const c = TYPE_COLOR[it.kind] || '#6C4CF1';
   return `<div class="ph" style="background:linear-gradient(150deg, ${c}, #1b1530)"><div><span>${TYPE_ICON[it.kind] || '✨'}</span>${esc(it.title.slice(0, 60))}</div></div>`;
 }
@@ -534,7 +534,15 @@ function openDetail(id) {
     it.files === 0 ? 'No audio on the drive' : '', ...(m.genres || []).slice(0, 3),
     it.filedAs ? `Filed on the drive under ${it.filedAs}` : ''].filter(Boolean);
   $('#detail').innerHTML = `<div class="detail">
-    <div class="cover">${coverHtml(it)}</div>
+    <div><div class="cover">${coverHtml(it)}</div>
+      <div class="pic-tools">
+        <button class="text-btn" data-pic="find">🔎 Find pictures</button>
+        <button class="text-btn" data-pic="file">🖼️ Change picture</button>
+        <button class="text-btn" data-pic="link">🔗 Use a picture from the web</button>
+        ${it.coverMine ? '<button class="text-btn" data-pic="undo">↩ Put back the original</button>' : ''}
+        <div class="muted fine">You can also paste a picture here (Ctrl+V)${it.coverMine ? ' · this one is your picture' : ''}.</div>
+        <input type="file" accept="image/*" id="picFile" hidden>
+      </div></div>
     <div>
       <h1 id="dTitle">${esc(it.title)}</h1>
       ${m.subtitle ? `<div class="sub">${esc(m.subtitle)}</div>` : ''}
@@ -550,6 +558,10 @@ function openDetail(id) {
         <br><button class="text-btn danger" data-delradio="${it.id}">Remove this station from the collection</button></div>` : ''}
       <div class="src"${it.kind === 'radio' ? ' hidden' : ''}>On the drive: <b>${esc(it.name)}</b><br>${it.bytes != null ? esc([it.filedAs || it.category, it.inside].filter(Boolean).join(' › ') + ' folder') : esc(it.folder)}${it.files ? ` · ${it.files} files` : ''}
         ${m.link ? `<br>Details from <a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${esc(m.source)}</a>` : ''}</div>
+    </div>
+    <div class="pic-find" id="picFind" hidden>
+      <form id="picSearch"><input id="picQ" type="search" aria-label="Search for pictures"><button class="ghost">Search</button></form>
+      <div id="picResults"></div>
     </div></div>`;
   $('#detail').dataset.id = id;
   $('#sheet').hidden = false;
@@ -668,7 +680,115 @@ $('#grid').addEventListener('click', e => {
   openDetail(id);
 });
 
+// ------------------------------------------------------------------------------------------- your own picture
+
+/** Makes a JPEG (at most 800 px across) from a picture file/blob, so every cover is the same kind of file. */
+async function toJpeg(blob) {
+  const img = await createImageBitmap(blob).catch(() => { throw new Error("That file isn't a picture this browser can read"); });
+  const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // see-through PNGs get a white background
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
+}
+
+async function setPicture(id, blob) {
+  const it = byId.get(id);
+  try {
+    toast('Saving the picture…');
+    const r = await fetch('/api/cover/' + id, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: await toJpeg(blob) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't save it");
+    Object.assign(it, { hasCover: true, coverMine: true, coverV: Date.now() });
+    refreshCard(id); if ($('#detail').dataset.id === id && !$('#sheet').hidden) openDetail(id);
+    toast('Picture changed');
+  } catch (err) { toast(err.message); }
+}
+
+async function pictureFromLink(id) {
+  const link = prompt('Paste the address of the picture (right-click a picture on a web page → Copy image address):');
+  if (!link || !link.trim()) return;
+  usePictureFrom(id, link.trim());
+}
+
+async function usePictureFrom(id, link) {
+  toast('Getting the picture…');
+  const r = await fetch('/api/fetch-image?url=' + encodeURIComponent(link));
+  if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Couldn't get that picture");
+  setPicture(id, await r.blob());
+}
+
+/** "Find pictures": covers from the shops and catalogues the planner knows, for the item's name (or other words). */
+let findToken = 0;
+async function findPictures(id, q) {
+  const it = byId.get(id), box = $('#picFind');
+  if (!box) return;
+  box.hidden = false;
+  if (q == null) {
+    const name = it.title.replace(/\s*[[(][^\])]*[\])]\s*/g, ' ').trim(); // drop "[Y]", "(Unabridged)" and the like
+    q = [name, it.kind === 'music' || it.kind === 'book' ? (it.by || '').split(/,|&| and /)[0] : ''].join(' ').trim(); // the first author is enough
+    $('#picQ').value = q;
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  const token = ++findToken;
+  $('#picResults').innerHTML = '<div class="muted fine">Looking…</div>';
+  let list = [];
+  try { list = await fetch('/api/find-pictures?' + new URLSearchParams({ q, kind: it.kind })).then(r => r.json()); } catch { }
+  if (token !== findToken || $('#detail').dataset.id !== id) return;
+  $('#picResults').innerHTML = list.length ? `<div class="pic-grid">${list.map(x => `<button class="pic-opt" data-url="${esc(x.url)}" title="${esc([x.title, x.by].filter(Boolean).join(' — '))}">
+      <img loading="lazy" referrerpolicy="no-referrer" src="${esc(x.url)}" alt="">
+      <span>${esc(x.source)}</span></button>`).join('')}</div>
+      <div class="muted fine">Tap a picture to use it. Not right? Change the words and search again.</div>`
+    : '<div class="muted fine">Nothing found. Try fewer or different words.</div>';
+  $('#picResults').querySelectorAll('img').forEach(im => im.addEventListener('error', () => im.closest('.pic-opt').remove()));
+}
+
+async function putBackPicture(id) {
+  const it = byId.get(id);
+  if (!confirm('Put back the picture it had before?')) return;
+  await fetch('/api/cover/' + id, { method: 'DELETE' });
+  await reloadCatalog();
+  const now = byId.get(id); if (now) now.coverV = Date.now(); // the old picture may still be in the browser's memory
+  refreshCard(id); openDetail(id);
+  toast(`Original picture back for ${it.title}`);
+}
+
+$('#detail').addEventListener('submit', e => {
+  if (e.target.id !== 'picSearch') return;
+  e.preventDefault();
+  const q = $('#picQ').value.trim(); if (q) findPictures($('#detail').dataset.id, q);
+});
+
+$('#detail').addEventListener('change', e => {
+  if (e.target.id === 'picFile' && e.target.files[0]) setPicture($('#detail').dataset.id, e.target.files[0]);
+});
+document.addEventListener('paste', e => {
+  if ($('#sheet').hidden) return;
+  const f = [...(e.clipboardData?.items || [])].find(x => x.type.startsWith('image/'));
+  if (!f) return;
+  e.preventDefault();
+  setPicture($('#detail').dataset.id, f.getAsFile());
+});
+$('#detail').addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+$('#detail').addEventListener('drop', e => {
+  const file = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
+  if (!file) return;
+  e.preventDefault(); setPicture($('#detail').dataset.id, file);
+});
+
 $('#detail').addEventListener('click', async e => {
+  const opt = e.target.closest('.pic-opt');
+  if (opt) { usePictureFrom($('#detail').dataset.id, opt.dataset.url); return; }
+  const pic = e.target.closest('[data-pic]');
+  if (pic) {
+    const id = $('#detail').dataset.id;
+    if (pic.dataset.pic === 'find') findPictures(id);
+    else if (pic.dataset.pic === 'file') $('#picFile').click();
+    else if (pic.dataset.pic === 'link') pictureFromLink(id);
+    else putBackPicture(id);
+    return;
+  }
   const del = e.target.closest('[data-delradio]');
   if (del) {
     const it = byId.get(del.dataset.delradio);
